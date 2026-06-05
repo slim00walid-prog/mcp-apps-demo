@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Room picker</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#21262d; --text:#e6edf3; --dim:#8b949e; --accent:#34d399; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 16px; }
+  h2 { font-size: 16px; margin-bottom: 4px; }
+  .sub { color: var(--dim); font-size: 12px; margin-bottom: 14px; }
+  .grid { display: grid; gap: 10px; }
+  .room {
+    display: grid; grid-template-columns: 54px 1fr auto; gap: 12px; align-items: center;
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+  }
+  .emoji { font-size: 30px; text-align: center; }
+  .name { font-weight: 600; font-size: 14px; }
+  .desc { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .price { font-family: ui-monospace, monospace; font-size: 15px; color: var(--accent); text-align: right; }
+  .per { display: block; color: var(--dim); font-size: 10px; }
+  button {
+    margin-top: 6px; background: transparent; border: 1px solid var(--accent); color: var(--accent);
+    border-radius: 6px; padding: 4px 12px; font-size: 12px; cursor: pointer;
+  }
+  button:hover { background: #34d39922; }
+  .picked { border-color: var(--accent); }
+  .note { margin-top: 12px; color: var(--dim); font-size: 11px; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+  <h2 id="title">Demo Hotel — available rooms</h2>
+  <p class="sub" id="dates"></p>
+  <div class="grid" id="rooms"></div>
+  <p class="note" id="note"></p>
+
+<script>
+  // Data acquisition, host-agnostic:
+  //  1. OpenAI Apps host injects window.openai.toolOutput
+  //  2. MCP Apps hosts deliver the tool result via postMessage
+  //  3. Standalone (opened in a browser): demo fallback, so the widget is always inspectable
+  const FALLBACK = {
+    structuredContent: {
+      checkIn: "2026-07-10", nights: 2,
+      offers: [
+        { id: "std", name: "Standard Queen", price: 120, currency: "EUR", cancellation: "Free until 24h" },
+        { id: "dlx", name: "Deluxe King", price: 185, currency: "EUR", cancellation: "Free until 48h" },
+        { id: "ste", name: "Skyline Suite", price: 320, currency: "EUR", cancellation: "Non-refundable" }
+      ]
+    },
+    widgetData: {
+      emoji: { std: "🛏️", dlx: "🌇", ste: "✨" },
+      blurbs: {
+        std: "22 m² · city view · rain shower",
+        dlx: "31 m² · corner view · bathtub + shower",
+        ste: "58 m² · top floor · terrace & espresso bar"
+      }
+    }
+  };
+
+  function render(data) {
+    const sc = data.structuredContent ?? data, wd = data.widgetData ?? FALLBACK.widgetData;
+    document.getElementById("dates").textContent =
+      `check-in ${sc.checkIn} · ${sc.nights} night(s) — pick a room, the agent completes the booking`;
+    const grid = document.getElementById("rooms");
+    grid.innerHTML = "";
+    for (const o of sc.offers) {
+      const el = document.createElement("div");
+      el.className = "room";
+      el.innerHTML = `
+        <div class="emoji">${(wd.emoji ?? {})[o.id] ?? "🏨"}</div>
+        <div>
+          <div class="name">${o.name}</div>
+          <div class="desc">${(wd.blurbs ?? {})[o.id] ?? ""} · ${o.cancellation}</div>
+          <button data-id="${o.id}" data-name="${o.name}">Select</button>
+        </div>
+        <div class="price">${o.price} ${o.currency}<span class="per">per night</span></div>`;
+      grid.appendChild(el);
+    }
+    grid.querySelectorAll("button").forEach((b) =>
+      b.addEventListener("click", () => pick(b.dataset.id, b.dataset.name, b))
+    );
+  }
+
+  function pick(id, name, btn) {
+    document.querySelectorAll(".room").forEach((r) => r.classList.remove("picked"));
+    btn.closest(".room").classList.add("picked");
+    const msg = `Book the "${name}" room (offer id: ${id}).`;
+    // Hand the user's choice back to the conversation, per host API:
+    if (window.openai?.sendFollowUpMessage) {
+      window.openai.sendFollowUpMessage({ prompt: msg });           // OpenAI Apps host
+    } else if (window.parent !== window) {
+      window.parent.postMessage({ type: "mcp-apps:follow-up", prompt: msg }, "*"); // MCP Apps host bridge
+    }
+    document.getElementById("note").textContent = `→ sent to agent: ${msg}`;
+  }
+
+  if (window.openai?.toolOutput) {
+    render(window.openai.toolOutput);
+  } else {
+    window.addEventListener("message", (e) => {
+      if (e.data?.structuredContent) render(e.data);
+    });
+    render(FALLBACK); // standalone preview
+  }
+</script>
+</body>
+</html>
